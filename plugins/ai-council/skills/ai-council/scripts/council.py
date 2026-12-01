@@ -1,4 +1,8 @@
-"""1 Dec 2026: changed after a review of one owner's first 12 meetings: the settled page in every meeting, the bigger picture first and no repeats, the owner's wish as the default, sources for history, law and health, lead rotation, the money seat when money is decided, drafts shown to the closes and the clerk, CHANGED as direction, details or none, and --due / --mark for the check-later items.
+"""1 Dec 2026 (third set, merged from two owners' councils): an after-meeting check, a lighter result with the lead's last fixes, the owner's own words kept apart, working figures, the question answered first, --big for one big meeting, and small fixes.
+
+1 Dec 2026 (second set, after a harder test): the council's proposals wait on the settled page and travel in --report; a repair keeps every question it does not restate or withdraw; a step not done is never carried forward as 'the steps stand'.
+
+1 Dec 2026: changed after a review of one owner's first 12 meetings: the settled page in every meeting, the bigger picture first and no repeats, the owner's wish as the default, sources for history, law and health, lead rotation, the money seat when money is decided, drafts shown to the closes and the clerk, CHANGED as direction, details or none, and --due / --mark for the check-later items.
 
 council.py: the chair of the Claude/Codex council.
 
@@ -17,7 +21,7 @@ servers. Codex: `codex exec -s read-only` with the agent bridge switched off, so
 the other mid-turn. The only thing a member can create is a ```draft``` block, which the chair
 saves under outputs/council/drafts/<session>/. See outputs/council/CHARTER.md.
 """
-import argparse, contextlib, datetime, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, uuid
+import argparse, contextlib, datetime, difflib, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -73,6 +77,10 @@ FOLLOW_UP = None   # --follow-up <session>: a meeting that picks up where that s
 ATTEND = False     # --attend: the owner takes part live; the meeting pauses for their answer when someone asks FOR OWNER
 FILES = []         # --files: names in outputs/council/files/ that the owner shared for this meeting (10 Oct)
 FILES_DIR = COUNCIL / "files"
+OWNER_WORDS = None   # 1 Dec 2026: --owner-words, the owner's own message word for word; only this is quoted as theirs
+BIG = None           # 1 Dec 2026: --big, the big_decision settings from config.json for this one meeting
+BIG_KEYS = ("claude_model", "second_chair_model", "second_chair_effort", "member_model_claude", "lead_model_claude",
+            "member_effort", "council_turns", "turns", "seats")
 QUICK = False      # --quick: own views, then the lead's decision and the sign-off, with no open floor (10 Oct)
 TEXT_EXT = {".md", ".txt", ".csv", ".tsv", ".json", ".html", ".htm", ".xml", ".yaml", ".yml"}
 PRESENT = ("The owner is attending this meeting in person and reads each turn as it lands. When a decision is "
@@ -125,15 +133,19 @@ def house_rules():
         "- Lead with advice and perspective: what this question means for where the owner is heading, the one or two "
         "things that matter most and why, and your honest view. Small practical details come after, and only new ones.\n"
         "- Never repeat a step, rule, check or caution that is already on the settled page or in the rulings, unless this "
-        "meeting changes it. Write 'the steps on the settled page stand' instead.\n"
-        "- A step on the settled page that is marked not done is never prescribed again unchanged. Say what is likely in "
-        "the way, make it smaller, or drop it.\n"
+        "meeting changes it. Write 'the steps on the settled page stand' instead. That shortcut covers only steps that "
+        "have happened or are under way, never a step marked not done, not yet or not known (1 Dec 2026: a meeting kept "
+        "a stalled step alive with it).\n"
+        "- A step on the settled page that is marked not done, not yet or not known is never prescribed again unchanged "
+        "and never carried forward as standing. Any plan that relies on it says what is likely in the way, makes it "
+        "smaller, or drops it, or builds on the council's proposed change to it.\n"
         "- A decision that would change a line of the settled page says so in a 'REPLACES:' line; otherwise "
         "'REPLACES: nothing'.\n\n"
         "THE OWNER'S WISH IS THE DEFAULT. When the owner has said what they want (in the topic, the rulings or the "
         "settled page), the decision keeps it. A seat that would do otherwise puts its case under 'still disputed' with "
         "its reason, and the owner chooses. The IF SKIPPED answer to any question is the owner's stated wish, never the "
-        "council's alternative.\n\n"
+        "council's alternative. Where the owner has stated no wish, it follows their nearest ruling and names it (for "
+        "example 'as ruled on 30 Nov').\n\n"
         "SOURCES FOR HISTORY, LAW AND HEALTH. A claim about history, law or health that is not in a file on the record "
         "comes from memory: mark it 'needs a source' and never use it to change the owner's words or copy.\n\n"
         "DECIDE FIRST, ASK LITTLE.\n"
@@ -171,7 +183,7 @@ SYSTEM_PROMPT_NO_TOOLS = ("You are taking part in a council meeting run by a cha
 CHAIR_TOOL_PHASES = ("synthesis", "repair")
 SEATS_RE = re.compile(r"^\s*\**SEATS:\**\s*(.+)$", re.M | re.I)
 SEATS_LINE = ("Third line 'SEATS: <seat>, <seat>': only the seated members this topic really needs, the lead among them, "
-              "usually two or three. A seat whose remit the topic does not touch stays out and is not called. A role "
+              "usually two or three. A seat whose remit the topic does not touch is off the floor for this meeting: the chair removes it, so nobody can call it in later. A role "
               "model (a provisional seat built from a public figure's own words) also sits whenever the topic is in "
               "its field, beside the seat it shares that field with: the owner chose it for that view (18 Nov 2026). "
               "Whenever the decision will set or change a price, or say how far a plan gets the owner towards their "
@@ -180,6 +192,13 @@ SEATS_LINE = ("Third line 'SEATS: <seat>, <seat>': only the seated members this 
               "Write 'SEATS: all' only when the topic truly spans every remit. ")
 SEATS_FOLLOW = ("Third line 'SEATS: <seat>, ...': the lead, plus only a seat whose remit the new answers or notes touch; "
                 "often the lead alone. ")
+
+
+def big_seats_line():
+    """1 Dec 2026: a big-decision meeting (--big) seats every member; one such meeting had left a seat out."""
+    if BIG and str(BIG.get("seats", "all")).lower() == "all":
+        return "This is a big-decision meeting the owner asked for: write 'SEATS: all'; every member sits. "
+    return ""
 
 
 def seats_named(text, members):
@@ -431,7 +450,7 @@ USAGE, USAGE_LOCK = [], threading.Lock()
 def note_usage(data, cfg, seconds):
     u = data.get("usage") or {}
     num = lambda k: int(u.get(k) or 0)
-    row = dict(at=time.strftime("%H:%M:%S"), who=str(cfg.get("_who") or ""), model=str(cfg.get("claude_model") or "default"),
+    row = dict(at=time.strftime("%H:%M:%S"), who=str(cfg.get("_who") or ""), model=str(cfg.get("claude_model") or "default"), effort=str(cfg.get("_effort") or ""),
                read=num("input_tokens") + num("cache_creation_input_tokens") + num("cache_read_input_tokens"),
                cached=num("cache_read_input_tokens"), wrote=num("output_tokens"),
                list_price_usd=round(float(data.get("total_cost_usd") or 0), 6), seconds=int(seconds),
@@ -702,10 +721,12 @@ def fake_floor(name, turn, members, lead):
 
 # ------------------------------------------------------------------ parsing a turn
 DRAFT_RE = re.compile(r'```draft\s+path="([^"]+)"[^\n]*\n(.*?)\n```', re.S)
+WITHDRAWN_RE = re.compile(r"^\s*\**WITHDRAWN:\**\s*(.+)$", re.M)   # 1 Dec 2026: a repair may take a question back
 FORALI_RE = re.compile(r"^\s*\**FOR (?:OWNER|USER):\**\s*(.+)$", re.M)   # the charter says FOR OWNER (fixed 9 Oct)
 STATUS_RE = re.compile(r"STATUS:\s*\**\s*(CONTINUE|CONSENSUS|BLOCKED|VETO)", re.I)
 CALL_RE = re.compile(r"^\s*\**CALL:\**\s*(.+)$", re.M | re.I)
 LEAD_RE = re.compile(r"^\s*\**LEAD:\**\s*(.+)$", re.M | re.I)
+OPEN_RE = re.compile(r"^\s*\**OPEN:\**\s*(.+)$", re.M | re.I)              # 1 Dec 2026: a close's open point
 DEFECT_RE = re.compile(r"^\s*\**DEFECT:\**\s*(.+)$", re.M | re.I)          # a co-chair's named defect at the close
 EVIDENCE_RE = re.compile(r"^\s*[-*]\s*\**Evidence:?\**:?\s*\**\s*(STRONG|MODERATE|WEAK|NONE)\b", re.M | re.I)
 CHANGED_RE = re.compile(r"^\s*\**CHANGED:\**\s*\**\s*(YES|NO|DIRECTION|DETAILS|NONE)\b", re.M | re.I)
@@ -729,7 +750,26 @@ def draft_sig(sid):
     return h.hexdigest()
 
 
-def handle_turn(text, speaker, turn, sid, session_dir, may_ask=True, replaces_own=False):
+def question_key(line):
+    """A question's own words, lower case, without its tick box, answer choices or source tag (for matching)."""
+    ask = question_parts(re.sub(r"^\s*-\s*\[[^\]]*\]\s*", "", line))[0]
+    return " ".join(re.sub(r"[^\w\s€$%]", " ", ask.lower()).split())
+
+
+def same_question(a, b):
+    """True when two questions are the same one reworded, or one is the other's opening words (1 Dec 2026)."""
+    if not a or not b:
+        return False
+    wa, wb = a.split(), b.split()
+    short, other = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    if len(short) >= 3 and other[:len(short)] == short:
+        return True
+    if len(wa) >= 6 and len(wb) >= 6 and wa[:6] == wb[:6]:
+        return True
+    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.75
+
+
+def handle_turn(text, speaker, turn, sid, session_dir, may_ask=True, replaces_own=False, restate_only=False):
     saved = []
     for m in DRAFT_RE.finditer(text):
         rel = safe_rel(m.group(1))
@@ -760,13 +800,40 @@ def handle_turn(text, speaker, turn, sid, session_dir, may_ask=True, replaces_ow
     floor_text = DRAFT_RE.sub(collapse, text)
     for_ali = session_dir / FOR_FILE if sid.endswith("-dry") else COUNCIL / FOR_FILE
     asks = FORALI_RE.findall(text) if may_ask else []
-    if asks:
+    gone = WITHDRAWN_RE.findall(text) if may_ask and replaces_own else []
+    if asks and restate_only:     # 1 Dec 2026: the lead's last turn may correct a question, never add one
+        have = [question_key(l) for l in read(for_ali).splitlines() if l.lstrip().startswith("- [ ]")
+                and f"(session {sid}, turn " in l and l.rstrip().endswith(f", {speaker})*")]
+        new = [a for a in asks if not any(same_question(question_key(a), h) for h in have)]
+        for a in new:
+            log(f"Last turn: a new question was not filed (only corrections are): {question_parts(a)[0][:140]}")
+        asks = [a for a in asks if a not in new]
+    if asks or gone:
         with for_ali_lock(for_ali):
-            if replaces_own:      # a repaired decision restates its questions: the lead's earlier unanswered ones go
+            if replaces_own:      # 1 Dec 2026: a repair replaces only the questions it restates or withdraws
                 lines = read(for_ali).splitlines()
-                kept = [l for l in lines if not (l.lstrip().startswith("- [ ]") and f"(session {sid}, turn " in l
-                                                 and l.rstrip().endswith(f", {speaker})*"))]
-                if len(kept) != len(lines):
+                mine = [i for i, l in enumerate(lines) if l.lstrip().startswith("- [ ]")
+                        and f"(session {sid}, turn " in l and l.rstrip().endswith(f", {speaker})*")]
+                others = sum(1 for l in lines if f"(session {sid}, turn " in l) - len(mine)
+                room = max(0, MAX_QUESTIONS - others - len(asks))
+                new_keys, gone_keys = [question_key(a) for a in asks], [question_key(g) for g in gone]
+                drop = set()
+                for i in mine:
+                    old = question_key(lines[i])
+                    shown = question_parts(re.sub(r"^\s*-\s*\[[^\]]*\]\s*", "", lines[i]))[0][:140]
+                    if any(same_question(old, k) for k in new_keys):
+                        drop.add(i)
+                        log(f"Repair (turn {turn}): a question was restated; the newer version is kept: {shown}")
+                    elif any(same_question(old, k) for k in gone_keys):
+                        drop.add(i)
+                        log(f"Repair (turn {turn}): {speaker} withdrew a question: {shown}")
+                    elif room > 0:
+                        room -= 1
+                    else:
+                        drop.add(i)
+                        log(f"Repair (turn {turn}): a question was DROPPED, no room under the cap of {MAX_QUESTIONS}: {shown}")
+                if drop:
+                    kept = [l for i, l in enumerate(lines) if i not in drop]
                     write_atomic(for_ali, "\n".join(kept) + ("\n" if kept else ""))
             filed = sum(1 for line in read(for_ali).splitlines() if f"(session {sid}, turn " in line)
             keep = asks[:max(0, MAX_QUESTIONS - filed)]     # the house rules cap questions per meeting (17 Nov)
@@ -877,10 +944,14 @@ def shared_files():
             out.append(f"--- outputs/council/files/{name} --- (missing)")
             continue
         rel = p.relative_to(PROJECT).as_posix()
-        text = file_text(p, max(0, min(12000, budget)))
+        cap = max(0, min(12000, budget))
+        text = file_text(p, cap + 1) if cap else ""
         if text:
+            cut = ""
+            if len(text) > cap:      # 1 Dec 2026: say so whenever a file is cut, by the per-file cap or the shared budget
+                text = text[:cap]
+                cut = f" (cut here at {cap:,} characters: open the file with your Read tool for the rest)"
             budget -= len(text)
-            cut = " (shortened here; read the file for the rest)" if len(text) >= 12000 else ""
             out.append(f"--- {rel}{cut} ---\n" + "\n".join("| " + line for line in text.splitlines()))
         else:
             out.append(f"--- {rel} --- open it with your Read tool (PDFs and images can be read directly)")
@@ -1044,8 +1115,12 @@ def file_checks(sid, mins, dry=False):
         have = {r["id"] for r in rows}
         for i, (dec, watch, owner, look) in enumerate(found, 1):
             if f"{sid}-{i}" not in have:
+                early = look < datetime.date.today().isoformat()   # 1 Dec 2026: one date was set a year early
+                if early:
+                    log(f"Check-later date {look} is before this meeting's own date; flagged for the owner to correct.")
                 rows.append(dict(id=f"{sid}-{i}", session=sid, decision=dec.strip(), watch=watch.strip(), owner=owner.strip(),
-                                 look=look, created=datetime.date.today().isoformat(), verdict="", note="", marked=""))
+                                 look=look, created=datetime.date.today().isoformat(), verdict="",
+                                 note="FLAG: the date is before the meeting; check it" if early else "", marked=""))
         write_atomic(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     log(f"Track record: {len(found)} decision(s) to check later.")
     return len(found)
@@ -1103,20 +1178,130 @@ def settled_block():
     if not text:
         return ""
     return ("=== WHAT IS SETTLED NOW (outputs/council/SETTLED.md): the owner's current offers, prices, dates and steps, "
-            "and whether each step has happened. A settled line changes only by the owner's word ===\n" + text + "\n\n")
+            "and whether each step has happened. A settled line changes only by the owner's word. The section 'Proposed by "
+            "the council' is not settled: it holds earlier meetings' proposals that wait for the owner's word. Build on "
+            "them rather than starting over; where this meeting would do otherwise, say why in the REPLACES line. The "
+            "section 'Working figures (not rulings)' holds the numbers plans rest on, each with its date and source: use "
+            "them rather than working them out again, and name any figure you would replace in the REPLACES line, with "
+            "the new value and its source ===\n"
+            + text + "\n\n")
+
+
+PROPOSED_RE = re.compile(r"^##\s*Proposed by the council\b[^\n]*$", re.M)
+
+
+KEEPS_RE = re.compile(r"\b(stays as it is|stays as it stands|stays unchanged|remains as it is|remains unchanged|is "
+                      r"unchanged|no change|did not name|does not change|is kept as it is)\b", re.I)   # not proposals
+
+
+def proposals_of(mins):
+    """The lines of a meeting's 'This replaces' section: what it proposes to change on the settled page."""
+    out = []
+    for line in section_of(mins, "This replaces").splitlines():
+        line = re.sub(r"^\s*(?:[-*]|\d+\.)\s*", "", line).strip()
+        if line and not re.match(r"^\W*(nothing\b|none\b|these are proposals)", line, re.I) and not KEEPS_RE.search(line):
+            out.append(line)
+    return out[:6]
+
+
+def file_proposals(sid, mins, dry=False):
+    """1 Dec 2026 (a harder test of the council): a meeting's 'This replaces' proposals reached neither the owner nor
+    the next meeting, so a second meeting the same day redesigned the same offer with other numbers and prescribed the
+    replaced step again. Each proposal now waits on the settled page, in its own section, until the owner rules on it."""
+    lines = proposals_of(mins)
+    if dry or not lines:
+        return
+    text = read(SETTLED)
+    if f"(proposed by meeting {sid}," in text:      # already filed
+        return
+    if not PROPOSED_RE.search(text):
+        text = (text.rstrip() or "# What is settled now") + (
+            "\n\n## Proposed by the council, waiting for the owner's word\n\nNot settled. The chat asks the owner after "
+            "each meeting; a yes moves the line into the page above and the proposal is cleared.\n")
+    m = PROPOSED_RE.search(text)
+    nxt = re.search(r"^##\s", text[m.end():], re.M)
+    end = m.end() + nxt.start() if nxt else len(text)
+    body = [l for l in text[m.end():end].strip("\n").splitlines() if not re.match(r"^\s*\(none", l, re.I)]
+    while body and not body[-1].strip():
+        body.pop()
+    if body and not body[-1].lstrip().startswith("- "):
+        body.append("")
+    stamp = f"*(proposed by meeting {sid}, {datetime.date.today().isoformat()})*"
+    body += [f"- {l} {stamp}" for l in lines]
+    rest = text[end:]
+    write_atomic(SETTLED, text[:m.end()] + "\n\n" + "\n".join(body) + "\n" + ("\n" + rest if rest else ""))
+    log(f"Settled page: {len(lines)} proposal(s) from this meeting wait for the owner's word.")
+
+
+def owner_words_block():
+    """1 Dec 2026 (another owner's council): a chat's long framing of the question was headed 'set by the owner' and
+    quoted as theirs. Only the owner's own message, passed with --owner-words, is quoted as the owner's."""
+    if not OWNER_WORDS:
+        return ""
+    return ("=== IN THE OWNER'S OWN WORDS (only these may be quoted as the owner's; the question above may be a chat's "
+            "framing) ===\n" + OWNER_WORDS + "\n\n")
+
+
+CHECK_LINE_RE = re.compile(r"^\s*\**CHECK:\**\s*(.+)$", re.M | re.I)
+
+
+def after_check(sid, minutes, cfg, dry=False):
+    """1 Dec 2026 (another owner's council): the check after a meeting found what both co-chairs had passed (a plan
+    against the owner's own answers, 'settled' lines going further than the record), but it ran only when the chat
+    remembered: 10 of 15 meetings had none. The program now runs it after every real meeting, on the cheaper model,
+    and writes sessions/<id>/CHECK.md; --report shows at most three lines. A failure never stops the meeting."""
+    if dry:
+        return
+    prompt = ("You check one council meeting's result for its owner before they read it. You change nothing. Compare "
+              "the minutes and the drafts below with the owner's rulings, settled page and facts, and list only:\n"
+              "- a line called decided or settled that the owner has not ruled;\n"
+              "- a number, price, date or promise put in the owner's name that is the council's own;\n"
+              "- a ruling stretched beyond its words;\n"
+              "- a guess not marked as one;\n"
+              "- a big figure or a quote that does not match its source;\n"
+              "- if the meeting worked from a numbered list of matters, how many lines were left without a ruling.\n"
+              "Write each finding on its own line as 'CHECK: <what is wrong, in plain words> | SOURCE: <where the record "
+              "says otherwise>', the most important first, at most five. If nothing is wrong, write the one line "
+              "'CHECK: nothing found'.\n\n"
+              f"=== THE OWNER'S SETTLED PAGE ===\n{read(SETTLED) or '(none)'}\n\n"
+              f"=== THE OWNER'S RULINGS (outputs/council/memory/RULINGS.md) ===\n{read(RULINGS) or '(none)'}\n\n"
+              f"=== FACTS (outputs/council/inputs/FACTS.md) ===\n{read(COUNCIL / 'inputs' / 'FACTS.md') or '(none)'}\n\n"
+              + shared_files() + live_drafts_block(sid) + f"=== THE MINUTES OF {sid} ===\n{minutes}\n")
+    try:
+        text = call_claude(prompt, dict(cfg, claude_model=cfg.get("check_model") or cfg.get("reviewer_model") or "sonnet",
+                                        claude_allowed_tools=[], _who="the after-meeting check", _own_context=True,
+                                        _effort=None))
+    except Exception as e:
+        log(f"The after-meeting check could not run; the meeting stands. {str(e)[:200]}")
+        return
+    (SESSIONS / sid / "CHECK.md").write_text(f"# After-meeting check, session {sid}\n\n{text.strip()}\n", encoding="utf-8")
+    found = check_lines(text)
+    log(f"After-meeting check: {len(found)} point(s) found." if found else "After-meeting check: nothing found.")
+
+
+def check_lines(text):
+    return [c.strip() for c in CHECK_LINE_RE.findall(text or "") if not re.match(r"\W*nothing found", c.strip(), re.I)]
+
+
+def check_of(sdir):
+    """What the after-meeting check found, for --report: at most three lines, or 'nothing found'."""
+    text = read(Path(sdir) / "CHECK.md")
+    return (check_lines(text)[:3] or ["nothing found"]) if text else []
 
 
 def shared_pack():
     if TOPIC:   # blank slate: the business and the owner's rulings stay; agendas, minutes, decisions and mailbox notes go
         follow = ""
         if FOLLOW_UP:   # a follow-up carries the one meeting it follows, and the owner's notes on it
-            notes = "\n".join(f"- {str(n.get('text', '')).strip()}" for n in owner_notes(SESSIONS / FOLLOW_UP))
+            notes = "\n".join(f"- {str(n.get('text', '')).strip()}"
+                              + (" (a note from the council chat, not the owner's words)" if n.get("by") == "chat" else "")
+                              for n in owner_notes(SESSIONS / FOLLOW_UP))
             follow = (f"=== THE MEETING THIS FOLLOWS UP: minutes of {FOLLOW_UP} ===\n"
                       f"{read(SESSIONS / FOLLOW_UP / 'MINUTES.md') or '(that meeting has no minutes)'}\n\n"
                       + (f"=== THE OWNER'S NOTES ON THAT MEETING ===\n{notes}\n\n" if notes else ""))
         return (f"=== CHARTER (outputs/council/CHARTER.md) ===\n{read(COUNCIL / 'CHARTER.md')}\n\n"
                 f"=== BRIEF (outputs/council/BRIEF.md) ===\n{read(COUNCIL / 'BRIEF.md')}\n\n" + settled_block() +
-                f"=== TODAY'S TOPIC, set by the owner for this meeting ===\n{TOPIC}\n\n" + shared_files() + follow +
+                f"=== TODAY'S QUESTION for this meeting ===\n{TOPIC}\n\n" + owner_words_block() + shared_files() + follow +
                 ("This is a follow-up meeting. Take up the owner's topic in the light of the meeting it follows; no other "
                  "agenda or past meeting applies. " if FOLLOW_UP else
                  "This is a blank-slate meeting. There is no agenda: take up only this topic. The council's agendas, "
@@ -1305,11 +1490,11 @@ def floor_task(phase, name, lead, opener, opened=False, after_repair=False):
                 "stand. Do not offer DIRECTIONS, do not reopen what the owner has not questioned, and do not start again from a "
                 "blank page. Then CALL the lead.")
     if phase == "frame" and TOPIC:
-        return ("You open this session as co-chair. The owner has set today's topic (above) and there is no agenda. "
+        return ("You open this session as co-chair. Today's question is above and there is no agenda. "
                 "First line 'ITEM: ...' naming the topic in a few words. Second line 'LEAD: <seat>' naming the seated "
-                "member whose remit fits this topic best, who will lead it. " + LEAD_NOTE + SEATS_LINE +
+                "member whose remit fits this topic best, who will lead it. " + LEAD_NOTE + SEATS_LINE + big_seats_line() +
                 "Then say in one plain line what the owner wants, in the owner's "
-                "own words, and frame in a few lines what should come out of this meeting. If the topic is open (a brainstorm, or a question with more than one kind "
+                "own words (quote only the lines under IN THE OWNER'S OWN WORDS as theirs), and frame in a few lines what should come out of this meeting. If the owner asked for a number or an outcome (how much, how long, what if), say that the conclusion must open with that answer. If the topic is open (a brainstorm, or a question with more than one kind "
                 "of answer), add a line 'DIRECTIONS: A ... | B ... | C ...' naming two or three directions that would "
                 "lead to genuinely different outcomes, not variations of one idea, and not all built on the same asset. "
                 "Then CALL the lead.")
@@ -1317,8 +1502,15 @@ def floor_task(phase, name, lead, opener, opened=False, after_repair=False):
         return ("You open this session as co-chair. Any unfinished URGENT item comes first; otherwise take the "
                 "first unfinished agenda item (The owner's AGENDA before NEXT-AGENDA unless the minutes say otherwise). "
                 "First line 'ITEM: ...'. Second line 'LEAD: <seat>' naming the seated member whose remit fits this "
-                "item best, who will lead it. " + LEAD_NOTE + SEATS_LINE +
+                "item best, who will lead it. " + LEAD_NOTE + SEATS_LINE + big_seats_line() +
                 "Then frame the decision the owner needs in a few lines, and CALL the lead.")
+    if phase == "polish":   # 1 Dec 2026: the co-chairs' last open points written in, so known fixes reach the owner done
+        return ("The meeting is closed. The co-chairs left the points listed at the end of this message. Write in only "
+                "what fixes a draft's wording or one of your own FOR OWNER questions (for example a wrong IF SKIPPED "
+                "answer): re-issue each draft you change in full, as a draft block, and restate a corrected question in "
+                "full, in its usual form. Add nothing new: no new advice, no new drafts and no new questions; anything "
+                "bigger stays for the minutes. If nothing needs writing in, write 'NOTHING TO WRITE IN'. No CALL line is "
+                "needed this time.")
     if phase == "ambition":
         return (f"You lead this item. Open with the best, most ambitious version of what the owner could do here, built "
                 f"from your strength, before anyone applies red lines. Be concrete. Then CALL the speaker whose "
@@ -1328,7 +1520,7 @@ def floor_task(phase, name, lead, opener, opened=False, after_repair=False):
                  if QUICK else "The floor has spoken. ")
         return (f"You lead this item. {heard}Begin with a line 'CONCLUSION:': clear and direct, in plain words, "
                 f"as long as it needs to be to carry the point and no longer (The owner, 18 Nov 2026: no fixed length), in one "
-                f"paragraph with no blank line inside it, telling the owner what the council advises doing. Its first sentence is the advice itself, what to do; a doubt or a "
+                f"paragraph with no blank line inside it, telling the owner what the council advises doing. If the owner's question asks for a number or an outcome (how much, how long, what if), its first sentence answers exactly that, in the owner's own terms, and the advice comes next; otherwise its first sentence is the advice itself, what to do. A doubt or a "
                 f"shortfall comes after it, never first. Then say in a sentence or two why it matters for where the owner is heading: "
                 f"the bigger picture, in the council's honest view. Leave out any step already on the settled page. It stands on its own: no blanks, no 'once you tell us', nothing "
                 f"left to answer first"
@@ -1352,7 +1544,9 @@ def floor_task(phase, name, lead, opener, opened=False, after_repair=False):
                 f"change. Leave everything else as it stands, and restate EVIDENCE, DEPENDS ON and WOULD OVERTURN IT if "
                 f"they changed. Begin this turn with the four lines 'CONCLUSION: ...', 'FIRST STEP: ...', 'NEXT STEPS: ...' "
                 f"and 'NEEDED: ...', in exactly that form and in full, changed or not: the chair copies them to the top of "
-                f"the minutes. CALL {opener} to close.")
+                f"the minutes. Restate every 'FOR OWNER:' question of yours that still stands, in full and in its usual "
+                f"form, changed or not: the chair keeps the newest version of each, and keeps one you do not restate as "
+                f"it was. To take one back, write 'WITHDRAWN: <its opening words>'. CALL {opener} to close.")
     if phase == "close" and after_repair:   # the real Haiku test, 10 Oct: without this, each close found new defects
         return ("You are co-chair, closing for the second and last time, after the lead's repair. Judge one thing: were "
                 "the defects named at the first close (the DEFECT lines above) repaired? For any that were not, write "
@@ -1430,7 +1624,7 @@ def floor_prompt(name, members, sid, turn, total, floor, phase, lead, opener, op
             + (f"{OPENING_RULES}\n\n" if opened else "") + f"{PRESENT if ATTEND else ABSENT}\n\n" + ctx_pack() +
             f"\n=== THIS SESSION SO FAR ===\n{transcript}\n\n"
             + (raised_block(raised) if phase in ("synthesis", "repair") else "")
-            + (live_drafts_block(sid) if phase == "close" else "")
+            + (live_drafts_block(sid) if phase in ("close", "polish") else "")
             + ctx_rules() + f"=== YOUR TASK ({phase.upper()}"
             f"{', lead: ' + lead if lead else ''}) ===\n{floor_task(phase, name, lead, opener, opened, after_repair)}\n"
             f"End with the CALL line (except when closing) and the STATUS line.")
@@ -1477,16 +1671,21 @@ def minutes_record(baseline=None):
                "one of 'CHANGED: DIRECTION' (the decision goes a different way from the opening view), 'CHANGED: "
                "DETAILS' (the same direction, with conditions, numbers or steps changed) or 'CHANGED: NONE'.\n" if baseline else "")
             + "## This replaces\n"
-            "From the lead's REPLACES line: each line of the owner's settled page this decision would change, as "
-            "'<the settled line>: <what the council proposes instead>', or 'Nothing on the settled page.' These are "
-            "proposals until the owner says yes.\n"
+            "From the lead's REPLACES line: only the lines of the owner's settled page (working figures included) this "
+            "decision would change, one per line, as '- \"<the settled line>\": <what the council proposes instead>', or "
+            "the single line 'Nothing on the settled page.' Leave out any line that stays as it is, and add no comments: "
+            "every line here goes onto the owner's settled page as a proposal until the owner says yes.\n"
             + "## To check later\n"
             "For each decision that real results can test, one line: '- CHECK: <the decision> | WATCH: <the one number "
             "or result that shows whether it worked> | OWNER: <who acts on it> | LOOK: <a date, YYYY-MM-DD>'. At most "
             "three. Write this section whenever the meeting set a number, threshold or date to judge a decision by, even "
             "if it closed without consensus; leave it out only when nothing decided can be tested. Today is "
             f"{datetime.date.today().isoformat()}.\n"
-            "Carry every 'OPEN:' point from the closes into '## Still disputed'.\n\n")
+            "Sort every 'OPEN:' point from the closes. One that only fixes a draft's wording goes under '## Fixes for the "
+            "drafts' (for the lead, not for the owner), marked 'written in' when the lead's last turn wrote it into the "
+            "draft. Every other one goes under '## Still disputed'. '## Still disputed' holds only real disagreements "
+            "about what to do, at most four, the most important first; each opens with the owner's own wish where they "
+            "stated one, then the other view and its reason, in one line each.\n\n")
 
 
 def filed_questions(sid, session_dir=None):
@@ -1629,7 +1828,10 @@ def _session(args, cfg):
                      + (f"Follow-up to meeting {FOLLOW_UP}.\n\n" if FOLLOW_UP else "")
                      + ("The owner is attending in person.\n\n" if ATTEND else "")
                      + (f"Files shared by the owner: {', '.join(FILES)}.\n\n" if FILES else "")
-                     + (f"Topic set by the owner: {' '.join(TOPIC.split())}\n\n" if TOPIC else ""), encoding="utf-8")
+                     + (f"The question: {' '.join(TOPIC.split())}\n\n" if TOPIC else "")
+                     + (f"In the owner's own words: {OWNER_WORDS}\n\n" if OWNER_WORDS else "")
+                     + (f"Big-decision settings for this meeting: {json.dumps(BIG, ensure_ascii=False)}\n\n" if BIG else ""),
+                     encoding="utf-8")
     log(f"Session {sid} opened ({order[0]} first, {turns} turns).")
     SESSION_SHARED = shared_pack() + house_rules()      # the same for every call in this meeting (18 Nov 2026)
     LEAD_NOTE = "" if FOLLOW_UP else lead_rotation_note()
@@ -1651,10 +1853,11 @@ def _session(args, cfg):
                     + (f"Opening round: {len(seats_open)} seats write their own views in parallel, without seeing "
                        f"each other's.\n\n" if opening else ""))
     names = order + [m["name"] for m in members]
-    spoken = {n: 0 for n in names}
+    spoken, opened_views = {n: 0 for n in names}, set()   # 1 Dec 2026: opening views are counted in the record
     lead, last_status, close_status = None, {}, {}
     close_sig, close_defects, all_defects = {}, {}, []      # the version each co-chair accepted; defects named at the close
     k_open, baseline, extended, repairing = 0, None, False, False
+    close_text, missed_calls, polished = {}, [], False   # 1 Dec 2026: the closes' last points, calls cut off, last fixes
 
     def speak(name, prompt, turn, tools=None, phase=""):
         if args.dry_run:
@@ -1691,7 +1894,8 @@ def _session(args, cfg):
         for nt in notes[seen_notes[0]:]:
             text = re.sub(r"(?m)^#", r"\\#", str(nt["text"]).strip())   # a note can never forge a record heading
             about = f", on turn {nt['about_turn']}" if nt.get("about_turn") else ""
-            entry = f"## Owner{about}, live during the meeting\n\n{text}"
+            entry = (f"## A note from the council chat{about} (not the owner's own words)\n\n{text}" if nt.get("by") == "chat"
+                     else f"## Owner{about}, live during the meeting\n\n{text}")
             floor.append(entry)
             with open(tpath, "a", encoding="utf-8") as f:
                 f.write(entry + "\n\n")
@@ -1777,6 +1981,7 @@ def _session(args, cfg):
                 with open(tpath, "a", encoding="utf-8") as f:
                     f.write(entry + "\n\n")
                 log(f"Turn {t} ({nm}, opening) done in {secs} s.")
+                opened_views.add(nm)
                 if nm == CHAIR_A:
                     baseline = t
                 t, written = t + 1, written + 1
@@ -1829,6 +2034,12 @@ def _session(args, cfg):
             continue
         if floor_mode:
             name, phase = next_floor_speaker(t, prev_name, prev_text, owner_pick)
+            calls_made = CALL_RE.findall(prev_text or "")
+            want = match_speaker(calls_made[-1], names) if calls_made else None
+            if (want and want not in (name, prev_name) and prev_name in (lead, CHAIR_A, CHAIR_B)
+                    and phase in ("synthesis", "repair", "close")):      # 1 Dec 2026: a call the turn limit cut off
+                missed_calls.append(f"{prev_name.title()} called {want.title()} at turn {t - 1}; the next turn went to "
+                                    f"the {phase} instead.")
             if phase == "synthesis" and ATTEND and pending_q:    # the one pause: every open question, together
                 wait_for_owner(len(pending_q), before_decision=True)
                 pending_q = []
@@ -1863,6 +2074,7 @@ def _session(args, cfg):
             status = "CONTINUE"              # only full seated members may veto on the floor
             floor_text += "\n\n(Chair: VETO is reserved to full seated members; recorded as an objection.)"
         if floor_mode and phase == "close":
+            close_text[name] = text
             defects = [d.strip() for d in DEFECT_RE.findall(text) if not re.match(r"\W*none\b", d.strip(), re.I)][:3]
             close_defects[name] = defects
             all_defects += [f"{name}: {d}" for d in defects]
@@ -1875,7 +2087,7 @@ def _session(args, cfg):
             lead = lead or members[0]["name"]
             log(f"Lead for this item: {lead}")
             sm = SEATS_RE.findall(text)          # 17 Nov: only the seats this topic needs take part
-            if sm and not re.search(r"\ball\b", sm[-1], re.I):
+            if sm and not re.search(r"\ball\b", sm[-1], re.I) and not big_seats_line():
                 keep = seats_named(sm[-1], members)
                 if lead not in keep:
                     keep.append(lead)
@@ -1950,6 +2162,40 @@ def _session(args, cfg):
             log(f"Both members {status}; closing the floor early.")
             break
 
+    if floor_mode and prev_text and statuses and statuses[-1] != "CONSENSUS":   # 1 Dec 2026: the last call, unanswered
+        last_call = CALL_RE.findall(prev_text)
+        want = match_speaker(last_call[-1], names) if last_call else None
+        if want and want != prev_name:
+            missed_calls.append(f"{prev_name.title()} called {want.title()} at turn {t}; the meeting had no turns left.")
+    if floor_mode and lead and not error and any(m["name"] == lead for m in members):
+        left = [f"{c.title()}: {x.strip()}" for c in order
+                for x in OPEN_RE.findall(close_text.get(c, "")) + DEFECT_RE.findall(close_text.get(c, ""))
+                if x.strip() and not re.match(r"\W*none\b", x.strip(), re.I)][:8]
+        if left:          # 1 Dec 2026: the lead writes the co-chairs' last points into the drafts and its own questions
+            t += 1
+            pre = draft_sig(sid)
+            try:
+                prompt = (floor_prompt(lead, members, sid, t, t, floor, "polish", lead, order[0], bool(k_open))
+                          + "\n\n=== THE POINTS THE CO-CHAIRS LEFT AT THE CLOSE ===\n" + "\n".join(f"- {x}" for x in left))
+                text = resuming(lambda: speak(lead, prompt, t, None, "polish"), f"turn {t}, {lead} (last fixes)", cfg)
+                text = re.sub(r"\A\s*#{1,3}\s*Turn\s+\d+,[^\n]*\n+", "", text)
+                floor_text, _, saved = handle_turn(text, lead, t, sid, sdir, may_ask=True, replaces_own=True,
+                                                   restate_only=True)
+                entry = f"## Turn {t}, {lead} (lead) [last fixes]\n\n{floor_text}"
+                floor.append(entry)
+                with open(tpath, "a", encoding="utf-8") as f:
+                    f.write(entry + "\n\n")
+                spoken[lead] = spoken.get(lead, 0) + 1
+                polished = True
+                post = draft_sig(sid)
+                if post != pre and all(close_status.get(c) == "CONSENSUS" and close_sig.get(c) == pre for c in order):
+                    for c in order:
+                        close_sig[c] = post
+                    log("The lead wrote the co-chairs' open points into the drafts; their acceptance carries over.")
+                log(f"Turn {t} ({lead}, last fixes) done: {len(saved)} draft(s) rewritten.")
+            except MemberError as e:
+                log(f"The lead's last fixes could not be written; the minutes list them instead. {e}")
+    held = sum(1 for e in floor if e.startswith("## Turn "))   # 1 Dec 2026: one turn count for minutes and outcome
     hold_if_paused("before the minutes")
     take_notes("before the minutes")
     if floor:
@@ -1967,12 +2213,15 @@ def _session(args, cfg):
                 log("No CONCLUSION line was written this meeting; the minutes open without one.")
             top = (f"## The conclusion\n\n{concl}\n\n"
                    if concl and not re.search(r"^## The conclusion", mins, re.M | re.I) else "")
-            body = f"# Minutes, session {sid}\n\nClerk: {clerk}. Turns held: {len(floor)}.\n\n{top}{mins}\n"
+            body = f"# Minutes, session {sid}\n\nClerk: {clerk}. Turns held: {held}.\n\n{top}{mins}\n"
+            if missed_calls:      # 1 Dec 2026: written by the chair, not the clerk
+                body += "\n## Calls left unanswered\n\n" + "\n".join(f"- {c}" for c in missed_calls) + "\n"
             if floor_mode:   # members already spoke on the floor; a standing veto reopens the item
                 vetoes = [f"Reopen: {n} held a VETO at the close of session {sid}"
                           for n, s in last_status.items() if s == "VETO"]
                 panel = ("\n\n## Floor record\n\n" + "\n".join(
-                    f"- {n}: spoke {spoken.get(n, 0)} time(s), last status {last_status.get(n, 'did not speak')}"
+                    f"- {n}: " + ("gave an opening view; " if n in opened_views else "")
+                    + f"spoke {spoken.get(n, 0)} time(s) on the floor, last status {last_status.get(n, 'none')}"
                     for n in names) + f"\n- Lead: {lead}\n")
             else:
                 panel, vetoes = panel_review(sid, mins, cfg, args.dry_run)
@@ -1992,6 +2241,8 @@ def _session(args, cfg):
                     (COUNCIL / "NEXT-AGENDA.md").write_text(
                         f"# Next agenda (set by the minutes of {sid})\n\n{nxt}\n", encoding="utf-8")
             file_checks(sid, mins, args.dry_run)
+            file_proposals(sid, mins, args.dry_run)   # 1 Dec 2026: the council's proposals wait on the settled page
+            after_check(sid, body, cfg, args.dry_run)   # 1 Dec 2026: the program's own check of the result
             log(f"Minutes written by {clerk}.")
         except MemberError as e:
             error = error or str(e)
@@ -2014,13 +2265,14 @@ def _session(args, cfg):
     record = read(sdir / "MINUTES.md")
     ev, ch = EVIDENCE_RE.search(record), CHANGED_RE.search(record)
     save_json(sdir / "outcome.json", dict(outcome="error" if error else ("consensus" if agreed else "no consensus"),
-                                          agreed=agreed, error=error[:300], turns=len(statuses),
+                                          agreed=agreed, error=error[:300], turns=held,
                                           mode=("quick" if QUICK else "full") if floor_mode else "pair", opening=k_open,
                                           evidence=ev.group(1).lower() if ev else "",
                                           changed=(ch.group(1).upper() in ("YES", "DIRECTION", "DETAILS")) if ch else None,
                                           change=ch.group(1).lower() if ch else "",
                                           concluded=bool(conclusion_of(floor)),
-                                          defects=all_defects, repaired=repairing, reclosed=extended and not repairing))
+                                          defects=all_defects, repaired=repairing, reclosed=extended and not repairing,
+                                          polished=polished, big=BIG or {}))
     seated_dir = DRAFTS / sid / "seated"
     if seated_dir.exists():
         if agreed:
@@ -2125,7 +2377,7 @@ def meeting_report(sid):
         where = str(sdir / "MINUTES.md")
     return dict(session=sid, running=False, outcome=outcome.get("outcome", ""), conclusion=" ".join(concl.split()),
                 first_step=" ".join(first.split()), next_steps=" ".join(nxt.split()), needed=" ".join(need.split()),
-                decided=decided, questions=questions,
+                decided=decided, questions=questions, replaces=proposals_of(mins), check=check_of(sdir),
                 usage=dict(calls=usage.get("calls", 0), list_price_usd=usage.get("list_price_usd", 0)), minutes=where)
 
 
@@ -2156,9 +2408,22 @@ def record_answer(sid, n, text):
 
 def mark_check(rid, verdict, note=""):
     """Mark one check-later item from a chat, the way the hub does (1 Dec 2026: 35 items set, none marked)."""
-    verdict = (verdict or "").strip().lower()
+    verdict = (verdict or "").strip().lower().replace("-", " ").replace("_", " ")
+    if verdict in ("not tried yet", "not tried", "not yet"):   # 1 Dec 2026: most items are actions not taken yet
+        with for_ali_lock(OUTCOMES):
+            rows = load_outcomes()
+            row = next((r for r in rows if r.get("id") == rid), None)
+            if not row:
+                print_json(dict(message="That item is not in the track record."))
+                return 1
+            again = (datetime.date.today() + datetime.timedelta(days=14)).isoformat()
+            row.update(look=again, note=(f"Not tried yet ({datetime.date.today().isoformat()})"
+                                         + (f": {' '.join(str(note).split())[:400]}" if str(note or "").strip() else "")))
+            write_atomic(OUTCOMES, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+        print_json(dict(message=f"Marked not tried yet; it comes up again on {again}."))
+        return 0
     if verdict not in VERDICTS:
-        print_json(dict(message="Mark it confirmed, revised, reversed or inconclusive."))
+        print_json(dict(message="Mark it confirmed, revised, reversed, inconclusive or not tried yet."))
         return 1
     with for_ali_lock(OUTCOMES):
         rows = load_outcomes()
@@ -2218,6 +2483,10 @@ def main():
                     help="a follow-up meeting on an earlier session id, carrying its minutes and the owner's notes on it")
     ap.add_argument("--quick", action="store_true",
                     help="a quick view: every seat's own view, then the lead's decision and the sign-off, no open floor")
+    ap.add_argument("--owner-words", default="",
+                    help="the owner's own message, word for word; only this is quoted as the owner's")
+    ap.add_argument("--big", action="store_true",
+                    help="use the big_decision settings in config.json for this one meeting (every seat, stronger models)")
     ap.add_argument("--turns", type=int, default=0)
     ap.add_argument("--install-schedule", action="store_true")
     ap.add_argument("--every-hours", type=int, default=6)
@@ -2231,7 +2500,7 @@ def main():
     ap.add_argument("--due", action="store_true",
                     help="list the check-later items whose date has come and that are not marked yet, as JSON")
     ap.add_argument("--mark", nargs=3, metavar=("ID", "VERDICT", "NOTE"),
-                    help="mark a check-later item confirmed, revised, reversed or inconclusive, as the hub does")
+                    help="mark a check-later item confirmed, revised, reversed, inconclusive or not tried yet (it comes up again in 14 days)")
     args = ap.parse_args()
     if args.due:
         today = datetime.date.today().isoformat()
@@ -2266,9 +2535,18 @@ def main():
         return NOT_STARTED                   # checked before the start check, which costs a real call
     if args.with_codex:      # the owner calls Codex in as a chair for this run only
         cfg["two_ai"] = True
-    global CHAIR_B, TOPIC, FOLLOW_UP, ATTEND, FILES, QUICK, MAX_QUESTIONS
+    global CHAIR_B, TOPIC, FOLLOW_UP, ATTEND, FILES, QUICK, MAX_QUESTIONS, OWNER_WORDS, BIG
     MAX_QUESTIONS = max(0, int(cfg.get("max_questions", MAX_QUESTIONS)))
     ATTEND, QUICK = bool(args.attend), bool(args.quick)
+    OWNER_WORDS = " ".join(args.owner_words.split())[:4000] or None
+    if args.big:     # 1 Dec 2026: settings for one big meeting, never written into config.json
+        block = cfg.get("big_decision") if isinstance(cfg.get("big_decision"), dict) else None
+        if block:
+            BIG = {k: v for k, v in block.items() if k in BIG_KEYS}
+            cfg.update({k: v for k, v in BIG.items() if k != "seats"})
+            log(f"Big-decision settings for this meeting: {json.dumps(BIG, ensure_ascii=False)}")
+        else:
+            log("--big was asked for, but config.json has no big_decision settings; the meeting runs as usual.")
     FILES = [Path(f).name for f in args.files if f and (FILES_DIR / Path(f).name).is_file()]
     FOLLOW_UP = re.sub(r"[^\w-]", "", args.follow_up) or None
     if FOLLOW_UP and not (SESSIONS / FOLLOW_UP / "transcript.md").exists():

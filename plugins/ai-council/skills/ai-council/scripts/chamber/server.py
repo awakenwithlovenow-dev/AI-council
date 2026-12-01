@@ -230,7 +230,7 @@ def parse_session(sid):
     head = t[:first.start()] if first else t
     opener = re.search(r"Session number (\d+)\. (\S+) opens\. Turn limit (\d+)", head)
     floor = re.search(r"Full council floor: (.+?)\. Turn limit (\d+)", head)
-    topic = re.search(r"^Topic set by the owner: (.+)$", head, re.M)
+    topic = re.search(r"^(?:Topic set by the owner|The question): (.+)$", head, re.M)
     follow = re.search(r"^Follow-up to meeting (\S+?)\.$", head, re.M)
     members = [n.strip() for n in floor.group(1).split(",")] if floor else []
     limit = int(floor.group(2)) if floor else (int(opener.group(3)) if opener else 0)
@@ -795,7 +795,7 @@ def convene(with_codex=False, dry_run=False, topic="", attend=False, follow_up="
     topic = " ".join(str(topic or "").split())[:2000]      # the owner's blank-slate topic, one line
     args = [sys.executable, str(CHAIR)] + (["--with-codex"] if with_codex else []) + (["--dry-run"] if dry_run else []) \
         + (["--quick"] if quick else []) \
-        + (["--topic", topic] if topic else []) + (["--attend"] if attend else []) \
+        + (["--topic", topic, "--owner-words", topic] if topic else []) + (["--attend"] if attend else []) \
         + (["--follow-up", re.sub(r"[^\w-]", "", follow_up)] if follow_up else []) \
         + [a for f in files or [] if (FILES_DIR / safe_name(f)).is_file() for a in ("--files", safe_name(f))]
     log = open(LAUNCH_LOG, "a", encoding="utf-8")

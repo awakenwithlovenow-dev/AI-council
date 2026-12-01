@@ -12,7 +12,7 @@ Written on 21 November 2026, after a real owner found the council's answers "err
 The owner reads the full answer in the chat, not only on a page. Plain headings, short paragraphs in real sentences, numbered lists only for steps and dates, at most one bold phrase per section, no stacks of bold labels and no walls of text. As long as the picture needs and no longer: every paragraph earns its place and nothing is repeated.
 
 In this order:
-1. **In one line:** what this means for the owner.
+1. **In one line:** what this means for the owner. When the owner asked how much, how long or what if, this line answers that first.
 2. **The overall picture:** where the owner stands and why the council sees it that way, in two to four short paragraphs, with the context: what in the owner's own words or record led there. It carries the council's advice and perspective on where the owner is heading, not a list of small steps, and never repeats a step already on the owner's settled page (1 Dec 2026).
 3. **What the council suggests:** the steps forward, numbered and in order, each with one sentence on why. Where the council weighed more than one road, name the roads, which one it chose, and why.
 4. **What each member said, and why:** one short paragraph per member who spoke: what they said, the principle or story behind it (in your words, with at most one short quote), and how it fits the owner's situation. Members are named in full.
