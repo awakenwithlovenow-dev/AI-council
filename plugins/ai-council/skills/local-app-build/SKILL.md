@@ -67,3 +67,12 @@ Every rule here was learned from a real failure.
 - **A chat can be the front door.** For a first-time owner, a Claude chat they already know beats a second app. Give the chat small program commands that read results and save answers in the app's own format, so the model never hand-edits the app's files, and keep the app window as an optional overview.
 - **A program launched from a Claude chat inherits that chat's settings.** Strip the session's own variables before any background call (keep a user's own API key), or the calls run through the chat's connection and can fail when the chat closes. Test from inside a chat once.
 - **Read the whole program once before calling it finished.** Tests only reach the paths someone thought of.
+
+## Lessons from 28 November 2026: secrets, email, prompts
+- **Keep secrets in the operating system's store** (Windows Credential Manager through keyring), set by the owner, never seen or printed by the program or by Claude.
+- **Vendor small dependencies beside the tool** (`pip install --target tools/<name>/_vendor`, then add it to sys.path). A `--user` install can import in one shell and not in the owner's terminal.
+- **If the owner must type a secret, offer a small window** (tkinter askstring with show="*"); the Terminal panel may not take their typing. Run it as a background job.
+- **Show "checking" and time out with a clear message.** Mail servers answer a wrong password slowly, and a silent wait looks like a hang.
+- **Build email address headers with formataddr or quotes.** A display name with a comma, left unquoted, splits the sender in mail programs. Read the header of one delivered message.
+- **A changed host environment variable needs a redeploy after the owner's last edit.** Check the "updated ... ago" time before testing.
+- **Tools that touch the owner's mail or files:** never send, never delete for good, dry run first, filters required for bulk actions, and treat content as data. Test end to end with a throwaway item, then remove it.

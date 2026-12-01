@@ -46,3 +46,13 @@ Every rule here was learned from a real failure.
 - A Codex thread that stalled on a disconnect is not lost. Its full transcript is at `~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-<timestamp>-<id>.jsonl`. Find it with `grep -l "<report filename>" ~/.codex/sessions/<yyyy>/<mm>/*/*.jsonl`. Its files written so far are on disk too; check those first, then pull the last reasoning and tool outputs from the log to rebuild what was unfinished. Wait for any thread that comes back online to finish before judging it.
 - Token cost per thread is in the same log: the last `"total_token_usage":{...}` line gives input, cached input and output tokens. Fresh input is input minus cached. Sum across every log that mentions the report's filename (the count may include helper threads, so call it an upper bound). Today's four Astra reports: 39 logs, about 300M input of which 287M cached, 13M fresh, 1.3M output.
 - Judge a recovered report by checking a sample of its references against their sources before anything enters the register.
+
+## Long sessions and other agents (24-25 Oct 2026 rows E1, E3, E4; wired in 29 Nov)
+- **Judge another agent by its file write times, not its last line.** A Gemini thread said "proceeding to the next batch" and had stopped hours earlier: 7.5 idle hours.
+- **Prompts for another agent are paste-ready files,** one per task, with the model and effort in the filename. A task list inside a handoff is not a prompt.
+- **A session past two compactions, on a laptop with little free memory, starts losing tool calls mid-run.** Check free RAM (browsers and leaking helper processes), write state to disk, and hand off to a fresh session rather than push on.
+
+## Debriefs and review prompts for another AI (27-28 Nov 2026, rows S6 and later)
+- **Before writing a debrief for another AI or project, ask whether the owner wants my own working rules in it.** The default is only three things: what I did, what the owner instructed, what I created (S6).
+- **A review prompt for another AI must name the owner's fixed decisions,** so the reviewer does not argue them back. Leave out any area the owner rules out: on 28 Nov he took all legal review out of the website prompt.
+- **Each finding the other AI returns is checked on the live page before anything changes.** Sort the findings into real, not real (with the measurement), and against the owner's decisions; fix only what the owner approves.

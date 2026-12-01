@@ -31,7 +31,7 @@ Every rule here was learned from a real failure.
 - Never substitute a fake answer for a failed call. Stop visibly.
 
 ## Parallel calls
-- Calls with **no web tools** can run side by side (four at a time ran seven council views in about 20 seconds). Calls that browse run one at a time on this laptop.
+- Calls with **no web tools** can run side by side (four at a time ran seven council views in about 20 seconds). ~~Calls that browse run one at a time on this laptop.~~ Since 28 Nov 2026 (the owner: "all agents can run parallel") browsing calls may run in parallel too; write results to disk as they land, and drop back if calls start dying.
 - Build every prompt before starting the parallel batch, write results in the main thread as they land, and treat one lost call as a note, not a crash, unless more than half are lost.
 
 ## Testing

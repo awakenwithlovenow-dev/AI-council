@@ -13,7 +13,7 @@ The owner reads the full answer in the chat, not only on a page. Plain headings,
 
 In this order:
 1. **In one line:** what this means for the owner.
-2. **The overall picture:** where the owner stands and why the council sees it that way, in two to four short paragraphs, with the context: what in the owner's own words or record led there.
+2. **The overall picture:** where the owner stands and why the council sees it that way, in two to four short paragraphs, with the context: what in the owner's own words or record led there. It carries the council's advice and perspective on where the owner is heading, not a list of small steps, and never repeats a step already on the owner's settled page (1 Dec 2026).
 3. **What the council suggests:** the steps forward, numbered and in order, each with one sentence on why. Where the council weighed more than one road, name the roads, which one it chose, and why.
 4. **What each member said, and why:** one short paragraph per member who spoke: what they said, the principle or story behind it (in your words, with at most one short quote), and how it fits the owner's situation. Members are named in full.
 5. **Where they disagreed:** each real disagreement in a few sentences, both sides and why, and where it landed.
@@ -35,7 +35,7 @@ In this order:
 - Its order: the answer in one line; the overall picture; the steps forward on a simple timeline; a member map (one card per member: what they said, why, and where they stood, coloured by agree, agree with a change, or disagree); where they disagreed; the numbers as a simple chart; what is still the owner's to decide.
 - Visual rules: one idea per visual, its title a plain sentence, about seven items at most, large type, black or white text on solid colour, one strong colour for the main point, no decoration. A guess is drawn dashed or labelled "guess", never like a fact.
 - In the chat, draw with the app's built-in visual tool when this chat has one, following the dataviz skill when it is available.
-- Corrections are optional: one "I want to correct something" button reveals true, not quite and not true for each finding, with a box for the owner's own words and a button that copies them all. Hidden by default.
+- Corrections are optional: one "I want to correct something" button reveals true, not quite and not true for each finding, with a box for the owner's own words and one text box gathering every answer, selected for copying, with "type done" in the chat (copy buttons can fail in the app's file view, 30 Nov 2026). Hidden by default.
 
 ## Words written for the owner to use
 Write them in the owner's own voice (from their voice profile, where there is one): warm, direct, simple. Never in the council's voice.

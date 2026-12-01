@@ -40,3 +40,7 @@ When two people's words sit side by side (an owner and a role model, a founder a
 
 ## Summaries are not quotes (26 Nov 2026)
 - A line written as a summary of someone's views (a bold lead-in, an italic conviction line) never goes in quotation marks or under their name. Quote only lines found in their own words, with the source.
+
+## Images and their sources (28 Nov 2026)
+- **Caption what the image shows, not what its file is called.** Wikimedia's "Pelikan.png" (Brunschwig 1500) shows two crossed circulation vessels, so the caption said "distillation vessels".
+- **Record the licence and the source page from the file's own metadata** (extmetadata) in a SOURCES.txt next to the download. CC BY-SA needs a credit line on the page; public domain does not.

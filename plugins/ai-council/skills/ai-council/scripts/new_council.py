@@ -119,6 +119,7 @@ def main():
     put(SKILL / "references" / "charter-template.md", council / "CHARTER.md")
     put(SKILL / "templates" / "BRIEF.md", council / "BRIEF.md")
     put(SKILL / "templates" / "AGENDA.md", council / "AGENDA.md")
+    put(SKILL / "templates" / "SETTLED.md", council / "SETTLED.md")   # 1 Dec 2026: what the owner has settled now
     put(SKILL / "templates" / "config.json", council / "config.json")
     put(SKILL / "templates" / "SEATS.md", council / "members" / "final" / "SEATS.md")
     put(SKILL / "references" / "extraction-prompt.md", council / "members" / "EXTRACTION-PROMPT.md")

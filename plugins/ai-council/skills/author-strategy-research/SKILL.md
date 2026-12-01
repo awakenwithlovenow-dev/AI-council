@@ -21,7 +21,7 @@ What worked on a real research of 14 business authors in five passes (November 2
 - **Quotes by script** against the saved page text or transcript, comparing letters and digits only (204 quotes: 193 found by search, 7 by hand, 4 left out). Short quotes only.
 - **A rule credited to an author is checked against the author's own text or audio, conditions included.** A second-hand reading had Hormozi's 30-day cash rule wrong until his audiobook was heard.
 - Settle apparent contradictions on the page (two tellings of one event, a garbled PDF text layer) before calling them disagreements.
-- Browsing agents run one at a time across all threads; reading agents using plain fetches can run up to three at once, one fetch at a time each.
+- ~~Browsing agents run one at a time across all threads; reading agents using plain fetches can run up to three at once, one fetch at a time each.~~ Overruled by the owner on 28 Nov 2026 ("all agents can run parallel"): browsing agents may run in parallel. Each agent still writes findings to disk as they land, and per site a few seconds between calls.
 
 ## The strategies file (what a council can use)
 0. How far to trust this: what was and was not read.
